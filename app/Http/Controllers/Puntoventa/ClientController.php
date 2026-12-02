@@ -7,6 +7,7 @@ use App\Venta;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use App\Http\Controllers\Controller;
+use App\Services\EnvioService;
 
 use App\Traits\ComandasDataLibrary;
 
@@ -62,7 +63,8 @@ class ClientController extends Controller
           'name' => 'required',
           'address' => 'required',
           'phone' => 'required',
-          'reference' => 'required'
+          'reference' => 'required',
+          'colonia' => ['nullable', 'string', 'max:150', $this->reglaColonia()]
         ]);
 
         if ($validator->fails()) {
@@ -76,6 +78,7 @@ class ClientController extends Controller
         }
 
         $attributes = array_merge($attributes, array("active" => 1));
+        $attributes['colonia'] = $this->coloniaDelCatalogo($request->get('colonia'));
         $client = Client::create($attributes);
 
         if ($request->get('ventaid') && $request->get('type')) {
@@ -126,8 +129,12 @@ class ClientController extends Controller
             'name' => 'required',
             'address' => 'required',
             'phone' => 'required',
-            'reference' => 'required'
+            'reference' => 'required',
+            'colonia' => ['nullable', 'string', 'max:150', $this->reglaColonia()]
+        ], [
+            'colonia.*' => 'Elige una colonia de la lista.',
         ]);
+        $attributes['colonia'] = $this->coloniaDelCatalogo($request->get('colonia'));
         $cliente->update($attributes);
         return redirect()->route('clientes')
                         ->with('success','Cliente Actualizado Satisfactoriamente');
@@ -148,15 +155,52 @@ class ClientController extends Controller
                         ->with('success','Producto Eliminado Satisfactoriamente');
     }
 
+    /**
+     * Búsqueda del paso 1: por teléfono (empieza con) o nombre (contiene), solo activos.
+     * Cada registro es una dirección del cliente; un mismo teléfono puede tener varios.
+     */
     public function getQueryClient (Request $request) {
-        if ($request->get('query')) {
-            $query = $request->get('query');
-            $data = Client::where('name', 'like', '%'.$query.'%')->orWhere('phone', 'like', $query.'%')->get();
-            return response()->json($data);
-        } else {
-            return [];
+        $query = trim((string) $request->get('query'));
+        if (mb_strlen($query) < 2) {
+            return response()->json([]);
         }
+        $telefono = preg_replace('/\D+/', '', $query);
+        $data = Client::where('active', 1)
+            ->where(function ($q) use ($query, $telefono) {
+                $q->where('name', 'like', '%' . $query . '%');
+                if ($telefono !== '') {
+                    $q->orWhere('phone', 'like', $telefono . '%');
+                }
+            })
+            ->orderBy('phone')->orderBy('name')
+            ->limit(20)
+            ->get(['id', 'name', 'phone', 'address', 'colonia', 'reference']);
+        return response()->json($data);
+    }
 
+    /**
+     * Direcciones registradas (registros activos) con el mismo teléfono.
+     */
+    public function getClientAddresses (Request $request) {
+        $telefono = trim((string) $request->get('phone'));
+        if ($telefono === '') {
+            return response()->json([]);
+        }
+        $data = Client::where('active', 1)->where('phone', $telefono)
+            ->orderBy('id', 'desc')
+            ->limit(30)
+            ->get(['id', 'name', 'phone', 'address', 'colonia', 'reference']);
+        return response()->json($data);
+    }
+
+    /**
+     * Mantiene el tipo elegido en el paso 1 al recargar tras agregar o editar un cliente.
+     */
+    private function guardarTipoDeVenta($venta, Request $request) {
+        $tipo = (int) $request->get('type');
+        if ($venta && $venta->estaAbierta() && array_key_exists($tipo, Venta::TIPOS) && $tipo != Venta::TIPO_LOCAL) {
+            $venta->type = $tipo;
+        }
     }
 
     public function addClient (Request $request) {
@@ -195,6 +239,9 @@ class ClientController extends Controller
             'name' => $request->get('name'),
             'phone' => $request->get('phone'),
             'address' => $request->get('address'),
+            // Desde los modales del paso 1 no se pierde lo capturado: una colonia fuera
+            // del catálogo se guarda vacía y el panel de envío la pide.
+            'colonia' => $this->coloniaDelCatalogo($request->get('colonia')),
             'reference' => $request->get('reference'),
             'active' => 1
         ]);
@@ -203,11 +250,9 @@ class ClientController extends Controller
         $clientDB = Client::find($client->id);
         if ($venta) {
             $venta->client_id = $clientDB->id;
-            //$venta->type = $request->get('type');
+            $this->guardarTipoDeVenta($venta, $request);
             $venta->save();
         }
-        Log::info('venta: '.$venta->ventaId);
-        Log::info('cliente: '.$client->id);
 
         return redirect()->route('create', [$venta, $clientDB]);
     }
@@ -233,10 +278,66 @@ class ClientController extends Controller
             'name' => $request->get('name'),
             'phone' => $request->get('phone'),
             'address' => $request->get('address'),
+            // Desde los modales del paso 1 no se pierde lo capturado: una colonia fuera
+            // del catálogo se guarda vacía y el panel de envío la pide.
+            'colonia' => $this->coloniaDelCatalogo($request->get('colonia')),
             'reference' => $request->get('reference'),
             'active' => 1
         ]);
+        if ($venta) {
+            $venta->client_id = $dbClient->id;
+            $this->guardarTipoDeVenta($venta, $request);
+            $venta->save();
+        }
         return redirect()->route('create', [$venta, $dbClient]);
+    }
+
+    /**
+     * Paso 1, Domicilio: tarifa de envío según la colonia del registro (dirección) elegido.
+     */
+    public function tarifaEnvio (EnvioService $envio, $clientId = null) {
+        $cliente = Client::find($clientId);
+        if ($cliente === null) {
+            return response()->json(['errors' => ['El cliente seleccionado ya no existe.']], 404);
+        }
+        return response()->json($envio->respuesta($cliente->colonia));
+    }
+
+    /**
+     * Paso 1: guarda en el cliente una colonia del catálogo (con el nombre del catálogo,
+     * no el texto escrito) y responde la tarifa igual que tarifaEnvio.
+     */
+    public function actualizarColonia (Request $request, EnvioService $envio) {
+        $cliente = Client::find($request->get('clientId'));
+        if ($cliente === null) {
+            return response()->json(['errors' => ['El cliente seleccionado ya no existe.']]);
+        }
+        $tarifa = $envio->buscarTarifa($request->get('colonia'));
+        if ($tarifa === null) {
+            return response()->json(['errors' => ['Elige una colonia de la lista.']]);
+        }
+        $cliente->colonia = $tarifa->colonia;
+        $cliente->save();
+        return response()->json($envio->opciones($tarifa));
+    }
+
+    /**
+     * Regla de validación: la colonia debe existir (activa) en el catálogo de envío.
+     */
+    private function reglaColonia () {
+        return function ($attribute, $value, $fail) {
+            if (app(EnvioService::class)->buscarTarifa($value) === null) {
+                $fail('Elige una colonia de la lista.');
+            }
+        };
+    }
+
+    /**
+     * Nombre de la colonia como está en el catálogo, o null si no está.
+     */
+    private function coloniaDelCatalogo ($texto) {
+        $tarifa = app(EnvioService::class)->buscarTarifa($texto);
+        return $tarifa === null ? null : $tarifa->colonia;
     }
 
     public function getClient (Request $request) {

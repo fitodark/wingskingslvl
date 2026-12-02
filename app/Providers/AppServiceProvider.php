@@ -36,55 +36,15 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Blade::directive('ventaType', function ($amount) {
-            return "<?php
-              switch ($amount) {
-                  case 1:
-                      echo 'Local';
-                      break;
-                  case 2:
-                      echo 'Domicilio';
-                      break;
-                  case 3:
-                      echo 'Domicilio';
-                      break;
-                  default:
-                      echo 'No asignado';
-                      break;
-              } ?>";
+            return "<?php echo e(\App\Venta::TIPOS[$amount] ?? 'No asignado'); ?>";
         });
 
         Blade::directive('ventaEstatus', function ($amount) {
-            return "<?php
-                switch ($amount) {
-                    case 1:
-                        echo 'Abierto';
-                        break;
-                    case 2:
-                        echo 'Finalizado';
-                        break;
-                    case 3:
-                        echo 'Cancelado';
-                        break;
-                    default:
-                        echo 'No asignado';
-                        break;
-                }
-             ?>";
+            return "<?php echo e(\App\Venta::ESTATUS[$amount] ?? 'No asignado'); ?>";
         });
 
         Blade::directive('categoriaType', function ($amount) {
-            return "<?php
-              switch ($amount) {
-                  case 1:
-                      echo 'Barra';
-                      break;
-                  case 2:
-                      echo 'Cocina (Alitas)';
-                      break;
-                  case 3:
-                      echo 'Cocina (General)';
-                      break;
-              } ?>";
+            return "<?php echo e(\App\Product::TIPOS[$amount] ?? ''); ?>";
         });
 
         Blade::directive('discount', function ($discountPercentage = 0) {
@@ -94,17 +54,102 @@ class AppServiceProvider extends ServiceProvider
         Blade::directive('discountApply', function ($discountApply) {
             return "<?php echo empty($discountApply)? '':
                 (($discountApply==0)? '':
-                    (($discountApply==1)? 'Aplica Descuento':'')
+                    (($discountApply==1)? 'Aplica Descuento<br>':'')
                 ); ?>";
         });
 
+        Blade::directive('corteCajaEstatus', function ($corteStatus) {
+            return "<?php
+                switch ($corteStatus) {
+                    case true:
+                        echo 'Abierto';
+                        break;
+                    case false:
+                        echo 'Finalizado';
+                        break;
+                    default:
+                        echo 'No asignado';
+                        break;
+                }
+             ?>";
+        });
+
+        Blade::directive('dateformat', function (string $date) {
+            return "<?php echo date('M j, y', strtotime($date)); ?>";
+        });
+
+        Blade::directive('datetimeformat', function (string $date) {
+            return "<?php echo date('M j - H:i', strtotime($date)); ?>";
+        });
+
+        Blade::directive('tipoMovimiento', function ($idTipo) {
+            return "<?php echo e(\App\CorteCajaMovimientos::TIPOS[$idTipo] ?? 'No asignado'); ?>";
+        });
+
+        Blade::directive('compraEstatus', function ($corteStatus) {
+            return "<?php
+                switch ($corteStatus) {
+                    case false:
+                        echo 'Abierto';
+                        break;
+                    case true:
+                        echo 'Finalizado';
+                        break;
+                    default:
+                        echo 'No asignado';
+                        break;
+                }
+             ?>";
+        });
+
+        Blade::directive('paymenttype', function ($corteStatus) {
+            return "<?php echo e(\App\Venta::PAGOS[$corteStatus] ?? ''); ?>";
+        });
+
+        Blade::directive('activo', function ($status) {
+            return "<?php
+              switch ($status) {
+                  case true:
+                      echo 'Activo';
+                      break;
+                  case false:
+                      echo 'Inactivo';
+                      break;
+                  default:
+                      echo 'No asignado';
+                      break;
+              } ?>";
+        });
+
+        Blade::directive('ventaProductoEstatus', function ($estatus) {
+            return "<?php echo e(\App\VentasProductos::ESTATUS[$estatus] ?? 'No asignado'); ?>";
+        });
+
+        // @anyrole('admin', 'encargado') ... @endanyrole
+        Blade::if('anyrole', function (...$roles) {
+            return auth()->check() && auth()->user()->hasAnyRole($roles);
+        });
+
+        Blade::if('role', function ($role) {
+            return auth()->check() && auth()->user()->hasRole($role);
+        });
+
+        // Catálogo de colonias para el selector de colonia (puntoventa.clientes.selectorColonia):
+        // formulario de cliente (pantalla Clientes y modales del paso 1) y panel de envío del paso 1.
+        // La consulta se hace una sola vez por petición aunque el selector salga varias veces.
+        $colonias = null;
+        $coloniasEnvio = function () use (&$colonias) {
+            if ($colonias === null) {
+                $colonias = \App\TarifaEnvio::activas()->orderBy('colonia')->get(['colonia', 'envio_gratuito'])
+                    ->map(function ($tarifa) {
+                        return ['colonia' => $tarifa->colonia, 'solo_express' => !$tarifa->envio_gratuito];
+                    })->values();
+            }
+            return $colonias;
+        };
+        View::composer('puntoventa.clientes.selectorColonia', function ($view) use ($coloniasEnvio) {
+            $view->with('coloniasEnvio', $coloniasEnvio());
+        });
     }
 }
 
-
-// return "<?php echo
-// ($amount == 1)? 'Abierto':(
-//     ($amount == 2)? 'Finalizado':(
-//         ($amount == 3)? 'Cancelado':'No asignado'
-//     )
-// );

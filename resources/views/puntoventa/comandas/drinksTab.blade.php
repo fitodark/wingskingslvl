@@ -13,15 +13,18 @@
 
                 <div class="card-body">
                     <div class="row justify-content-center">
-                        <div class="col-6">
+                        <div class="col-12 col-lg-6">
+                            <p class="h5 text-black">Productos</p>
                             <table class="table table-striped table-sm">
                                 <tr>
-                                    <th>Nombre</th>
-                                    <th>Precio</th>
-                                    <th>Acción</th>
+                                    <th width="5%">#</th>
+                                    <th width="65%">Nombre</th>
+                                    <th width="15%">Precio</th>
+                                    <th width="15%">Acción</th>
                                 </tr>
                                 @foreach ($drinkProducts as $drink)
                                 <tr>
+                                    <td>{{ $drink->consecutive_id }}</td>
                                     <td>{{ $drink->name }} - {{ $drink->detail }}</td>
                                     <td>@money($drink->price)</td>
                                     <td>
@@ -42,7 +45,8 @@
 
                         </div>
                         
-                        <div class="col-6">
+                        <div class="col-12 col-lg-6">
+                            <p class="h5 text-black">Bebidas en la cuenta</p>
                             <table class="table table-striped table-sm">
                                 <tr>
                                     <th>Nombre</th>
@@ -51,28 +55,42 @@
                                     <th>Acción</th>
                                 </tr>
                                 @forelse ( $arrayBebidas as $record)
-                                @if ($venta->order == $record->order)
+                                @if ($record->esPendienteDeRonda($venta))
                                     <tr class="table-success">
                                 @else
-                                    <tr>
+                                    @if (!$record->estaActivo())
+                                        <tr class="table-danger">
+                                    @else
+                                        <tr>
+                                    @endif
                                 @endif
                                     <td>{{ $record['product']->name }} - {{ $record['product']->detail }}
-                                        @if ($record->product->type != 2 && is_null($record['descripcion']) == false)
+                                        @if (!$record->product->llevaSabores() && is_null($record['descripcion']) == false)
                                             <br>[{{ $record['descripcion'] }}]
                                         @endif
                                     </td>
                                     <td>{{ $record['cantidad'] }}</td>
                                     <td>@money($record['montoVenta'])</td>
                                     <td>
-                                        @if ($record->delete_flag == true)
-                                            <form action="{{ route('eliminarProducto', $record['ventasProductosId']) }}" method="POST">
-                                                @csrf
-                                                @method('DELETE')
-                                                <input type="text" hidden name="tab" id="tab" value="drinks">
-
-                                                <button type="submit" class="btn btn-outline-danger btn-sm">Eliminar</button>
-                                            </form>
+                                    @if ($record->estaActivo() && $record->estaComandado())
+                                        <button type="button" class="btn btn-outline-danger btn-sm" data-toggle="modal"
+                                            data-target="#eliminarProductoModal"
+                                            data-tab="drinks"
+                                            data-productoid="{{ $record->ventasProductosId }}">
+                                            Eliminar
+                                        </button>
+                                    @else
+                                        @if ($record->estaActivo() && !$record->estaComandado())
+                                        <form method="POST" action="{{ route('eliminarProducto') }}">
+                                            @csrf
+                                            <input type="text" hidden name="productoid" id="productoid" value="{{ $record->ventasProductosId }}">
+                                            <input type="text" hidden name="tab" id="tab" value="drinks">
+                                            <button type="submit" class="btn btn-outline-danger btn-sm" data-toggle="modal">
+                                                Eliminar
+                                            </button>
+                                        </form>
                                         @endif
+                                    @endif
                                     </td>
                                 </tr>
                                 @empty
@@ -85,19 +103,11 @@
                     </div>
                 </div>
 
-                <div class="card-footer text-center">
-                    <div class="row justify-content-center">
-                        <div class="col-3"></div>
-                        <div class="col-2 justify-content-center">
-                            <a class="btn btn-primary custom" href="{{ route('create', ['venta' => $venta['ventaId'], 'client' => $client['id']]) }}" role="button">Anterior</a>
-                        </div>
-                        <div class="col-2 justify-content-center">
-                            <a class="btn btn-outline-secondary custom" href="{{ route('cancelarVenta', $venta['ventaId']) }}" role="button">Regresar</a>
-                        </div>
-                        <div class="col-2 justify-content-center">
-                            <a class="btn btn-primary custom" href="{{ route('foodsTab', ['venta' => $venta['ventaId'], 'client' => $client['id']]) }}" role="button">Siguiente</a>
-                        </div>
-                        <div class="col-3"></div>
+                <div class="card-footer">
+                    <div class="wk-wizard-nav">
+                        <a class="btn btn-outline-primary custom" href="{{ route('create', ['venta' => $venta['ventaId'], 'client' => optional($client)->id]) }}" role="button">Anterior</a>
+                        <button type="submit" form="cancelarVentaForm" class="btn btn-outline-secondary custom">Regresar</button>
+                        <a class="btn btn-primary custom" href="{{ route('foodsTab', ['venta' => $venta['ventaId'], 'client' => optional($client)->id]) }}" role="button">Siguiente</a>
                     </div>
                 </div>
 
@@ -106,4 +116,14 @@
     </div>
 </div>
 @include('puntoventa.comandas.dialogDetails')
+@include('puntoventa.comandas.eliminarProducto')
+{{-- Fuera de otros forms; el botón Regresar lo envía con form="cancelarVentaForm" --}}
+<form id="cancelarVentaForm" method="POST" action="{{ route('cancelarVenta', $venta['ventaId']) }}">
+    @csrf
+</form>
 @endsection
+
+@push('scripts')
+<script src="{{ asset('js/comandas.js') }}"></script>
+@endpush
+

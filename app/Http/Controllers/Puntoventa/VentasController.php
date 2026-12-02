@@ -4,29 +4,25 @@ namespace App\Http\Controllers\Puntoventa;
 
 use App\Client;
 use App\Venta;
-use App\VentasProductos;
 use App\Dinerstable;
+use App\Exceptions\VentaException;
 use App\Config;
-use App\PromotionsClients;
+use App\Services\BandejaService;
+use App\Services\EnvioService;
+use App\Services\VentaService;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 
-use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Database\Eloquent\Builder;
-
-use Mike42\Escpos\Printer;
-use Mike42\Escpos\PrintConnectors\WindowsPrintConnector;
-use Mike42\Escpos\EscposImage;
-
 use App\Traits\PrintSales;
 use App\Traits\ComandasDataLibrary;
+use App\Traits\CorteCajaDataLibrary;
 
 class VentasController extends Controller
 {
 
     use PrintSales;
     use ComandasDataLibrary;
+    use CorteCajaDataLibrary;
 
     public function __construct()
     {
@@ -40,7 +36,51 @@ class VentasController extends Controller
      */
     public function index()
     {
+        // validar si existe el corte de caja activo
+        $corteCajaCurrent = $this->getCurrentCorteCaja(null);
+        if ($corteCajaCurrent == null || $corteCajaCurrent->isEmpty()) {
+            // El mesero no tiene acceso a cortes de caja: se le avisa en Home.
+            if (!auth()->user()->hasAnyRole(['admin', 'encargado'])) {
+                return redirect()->route('home')
+                    ->withErrors(['cortecajarequired' => 'No hay corte de caja abierto. Pide al encargado que lo abra para poder generar comandas.']);
+            }
+            return redirect('cortecaja')
+                        ->withErrors([
+                            'cortecajarequired' => 'Para generar comandas, debe dar de alta el nuevo corte de caja.!',
+                        ])
+                        ->withInput();
+        }
         return view('puntoventa.comandas.index');
+    }
+
+    /**
+     * GET /comandas/bandeja?firma=&desde=&page=
+     * Refresco automático de la bandeja. Si la firma no cambió responde 204 sin cuerpo;
+     * si cambió, manda la tabla ya pintada y las ventas nuevas del agente para avisar.
+     */
+    public function bandeja(Request $request, BandejaService $bandeja)
+    {
+        $firma = $bandeja->firma();
+        if ($request->query('firma') === $firma) {
+            return response('', 204);
+        }
+
+        // El folio máximo se toma antes de buscar las nuevas para no saltarse ninguna.
+        $maxFolio = $bandeja->maxFolio();
+        $desde = (int) $request->query('desde', $maxFolio);
+
+        $html = view('puntoventa.comandas.ventas', [
+            'ventas' => $bandeja->ventas(),
+            'discountPercentageObject' => Config::where('key', '=', 'discountPercentage')->first(),
+            'conAcciones' => true,
+        ])->render();
+
+        return response()->json([
+            'firma' => $firma,
+            'maxFolio' => $maxFolio,
+            'html' => $html,
+            'nuevas' => $bandeja->nuevasDelAgente($desde, $maxFolio),
+        ]);
     }
 
     /**
@@ -79,8 +119,29 @@ class VentasController extends Controller
             }
         }
 
-        return view('puntoventa.comandas.clientSelection', 
-            compact('action', 'venta', 'type', 'table', 'client', 'discountPercentage'));
+        // Sin tipo preseleccionado: una venta recién creada guarda type = Local por defecto,
+        // pero hasta que se guarda el paso 1 (o se le asigna cliente) no se muestra elegido.
+        $tipoElegido = null;
+        if ($venta->activo || $venta->client_id || $venta->dinerstable_id || $venta->nombre_cuenta !== null) {
+            $tipoElegido = (int) $venta->type;
+        }
+
+        // Cuentas abiertas por mesa (otras ventas ya comandadas), para separar cuentas en la misma mesa.
+        $cuentasPorMesa = Venta::where('estatus', Venta::ESTATUS_ABIERTA)
+            ->where('activo', 1)
+            ->where('type', Venta::TIPO_LOCAL)
+            ->whereNotNull('dinerstable_id')
+            ->where('ventaId', '!=', $venta->ventaId)
+            ->get(['ventaId', 'dinerstable_id', 'nombre_cuenta'])
+            ->groupBy('dinerstable_id')
+            ->map(function ($ventas) {
+                return $ventas->map(function ($v) {
+                    return $v->nombre_cuenta ?: 'Cuenta sin nombre (folio ' . $v->ventaId . ')';
+                })->values()->all();
+            })->all();
+
+        return view('puntoventa.comandas.clientSelection',
+            compact('action', 'venta', 'type', 'table', 'client', 'discountPercentage', 'tipoElegido', 'cuentasPorMesa'));
     }
 
     /**
@@ -99,8 +160,8 @@ class VentasController extends Controller
             'montoIva' => '0',
             'cantidadRecibida' => '0',
             'cantidadProductos' => '0',
-            'type' => 1,
-            'estatus' => 1,
+            'type' => Venta::TIPO_LOCAL,
+            'estatus' => Venta::ESTATUS_ABIERTA,
             'activo' => 0,
             'order' => 1,
             'created_at' => $currentDateTime,
@@ -140,14 +201,74 @@ class VentasController extends Controller
      */
     public function update(Request $request, Venta $venta, Client $client = null) {
         if ($venta != null) {
-            $venta->type = $request->get('type');
-            if ($request->get('type') == 1) {
-                $venta->dinerstable_id = $request->get('table');
-            } else {
-                $venta->dinerstable_id = null;
+            $tipo = (int) $request->get('type');
+            $mesa = ($tipo == Venta::TIPO_LOCAL && $request->filled('table')) ? $request->get('table') : null;
+            $nombreCuenta = trim((string) $request->get('nombre_cuenta'));
+            if ($tipo == Venta::TIPO_DOMICILIO || $nombreCuenta === '') {
+                $nombreCuenta = null;
             }
-            $venta->client_id = $request->get('clientId');
-            $venta->update($request->all());
+            // Teléfono de quien recoge: solo Para llevar; se guardan solo los dígitos.
+            $telefonoRecoge = preg_replace('/\D/', '', (string) $request->get('telefono_recoge'));
+            if ($tipo != Venta::TIPO_PARA_LLEVAR || $telefonoRecoge === '') {
+                $telefonoRecoge = null;
+            }
+
+            $validator = \Validator::make($request->all(), [
+                'table' => 'nullable|exists:dinerstables,id',
+                'nombre_cuenta' => 'nullable|string|max:60',
+                'type' => 'required|in:' . implode(',', array_keys(Venta::TIPOS)),
+                'clientId' => 'nullable|exists:clients,id',
+            ], [
+                'type.required' => 'Elige para dónde es la comanda: Mesa, Domicilio o Para llevar.',
+                'type.in' => 'Elige para dónde es la comanda: Mesa, Domicilio o Para llevar.',
+                'clientId.exists' => 'El cliente seleccionado ya no existe.',
+                'nombre_cuenta.max' => 'El nombre de la cuenta no debe pasar de 60 caracteres.',
+            ]);
+            // Envío (solo Domicilio): colonia del catálogo y, si solo hay express, que el cliente lo acepte.
+            $envio = app(EnvioService::class)->envioDeVenta($venta, $tipo, $request->get('clientId'),
+                $request->get('envio'), $request->get('acepta_express') == '1', $request->get('monto_envio_express'));
+            // En local basta con mesa o nombre de cuenta; en para llevar, cliente o nombre de cuenta.
+            $validator->after(function ($validator) use ($tipo, $mesa, $nombreCuenta, $telefonoRecoge, $request, $envio) {
+                if ($envio['error'] !== null && $request->filled('clientId')) {
+                    $validator->errors()->add('envio', $envio['error']);
+                }
+                if ($tipo == Venta::TIPO_LOCAL && $mesa === null && $nombreCuenta === null) {
+                    $validator->errors()->add('ubicacion', 'Selecciona una mesa o escribe el nombre de la cuenta.');
+                }
+                if ($tipo == Venta::TIPO_DOMICILIO && !$request->filled('clientId')) {
+                    $validator->errors()->add('ubicacion', 'Domicilio requiere seleccionar un cliente.');
+                }
+                if ($tipo == Venta::TIPO_PARA_LLEVAR && !$request->filled('clientId')) {
+                    // Sin cliente registrado se piden nombre y teléfono de quien recoge.
+                    if ($nombreCuenta === null) {
+                        $validator->errors()->add('ubicacion', 'Para llevar requiere el nombre de quien recoge o un cliente registrado.');
+                    }
+                    if ($telefonoRecoge === null) {
+                        $validator->errors()->add('telefono_recoge', 'Escribe el teléfono de quien recoge.');
+                    }
+                }
+                if ($telefonoRecoge !== null && strlen($telefonoRecoge) != 10) {
+                    $validator->errors()->add('telefono_recoge', 'El teléfono de quien recoge debe tener 10 dígitos.');
+                }
+            });
+            if ($validator->fails()) {
+                return back()->withErrors($validator)->withInput();
+            }
+
+            $venta->type = $tipo;
+            $venta->dinerstable_id = $mesa;
+            $venta->nombre_cuenta = $nombreCuenta;
+            $venta->telefono_recoge = $telefonoRecoge;
+            // En mesa no se pide cliente; en domicilio y para llevar es el registro (dirección) elegido.
+            // ventas.direccion_envio (la que captura el agente) no se toca aquí.
+            $venta->client_id = $tipo == Venta::TIPO_LOCAL ? null : ($request->get('clientId') ?: null);
+            // El monto express es informativo: no entra a montoTotal ni al ticket.
+            if ($envio['campos'] !== null) {
+                $venta->fill($envio['campos']);
+            }
+            // Solo se guardan los campos de este paso; antes se hacía update($request->all())
+            // y el formulario podía sobrescribir montos o estatus.
+            $venta->save();
         }
         if ($client != null){
             $client = Client::find($client->id);
@@ -171,51 +292,32 @@ class VentasController extends Controller
         //
     }
 
-    public function cerrarVenta(Request $request) {
+    /**
+     * Cobrar desde la bandeja (modal, AJAX). Las reglas viven en VentaService::cobrar.
+     */
+    public function cerrarVenta(Request $request, VentaService $ventas) {
         $venta = Venta::find($request->get('ventaid'));
+        if ($venta == null) {
+            return response()->json(['errors' => ['No se encontró la venta.']]);
+        }
         $validator = \Validator::make($request->all(), [
-            'quantity' => ['required', function ($attribute, $value, $fail) use ($venta) {
-                if ($venta->apply_discount == 0 && $value < $venta->montoTotal) {
-                    $fail('La cantidad ingresada es menor al Monto Total');
-                } else if ($venta->apply_discount == 1 && $value < $venta->montoTotalDescuento) {
-                    $fail('La cantidad ingresada es menor al Monto Total con descuento');
-                }
-            }]
+            'quantity' => 'required|numeric',
+            'paymenttype' => 'required|in:' . implode(',', array_keys(Venta::PAGOS)),
+        ], [
+            'quantity.required' => 'Captura la cantidad recibida.',
+            'quantity.numeric' => 'La cantidad recibida debe ser un número.',
+            'paymenttype.required' => 'Selecciona el método de pago.',
+            'paymenttype.in' => 'Selecciona el método de pago.',
         ]);
-
         if ($validator->fails()) {
             return response()->json(['errors' => $validator->errors()->all()]);
         }
 
-        $venta->estatus = 2;
-        $venta->cantidadRecibida = $request->get('quantity');
-        $venta->save();
-
-        // Guardar registro de promocion
-        $date = date("Y-m-d");
-        Log::info('date: '.$date);
-
-        $promotionDB = $this->getPromotionsClients($venta->ventaId, $date);
-        if ($venta->apply_discount == 1 && $promotionDB->isEmpty()) {
-            $arrayDiscountPercentage = $this->getDiscountPercentage($venta->client_id);
-            $objDiscountPercentage = $arrayDiscountPercentage[0];
-
-            Log::info('create promotion');
-            $promotion = new PromotionsClients ([
-                'IdVenta' => $venta->ventaId,
-                'client_id' => $venta->client_id,
-                'porcentaje' => $objDiscountPercentage->discountPercentage,
-                'cantidadVentas' => $objDiscountPercentage->total,
-                'montoDescuento'=> $venta->montoTotalDescuento,
-                'estatus' => 1,
-                'created_at' => date('Y-m-d H:i:s'),
-                'updated_at' => date('Y-m-d H:i:s')
-            ]);
-            $promotion->save();
+        try {
+            $ventas->cobrar($venta, $request->get('quantity'), $request->get('paymenttype'), auth()->id());
+        } catch (VentaException $e) {
+            return response()->json(['errors' => [$e->getMessage()]]);
         }
-        // -------------------------------
-
-        $this->printFinaliceSale($venta);
 
         return response()->json([
             'success'=>true,
@@ -238,30 +340,16 @@ class VentasController extends Controller
         return redirect()->route('comandas');
     }
 
-    public function printProductsOrder(Request $request, Venta $venta) {
-        $printStatus = Config::where('key', '=', 'printStatus')->first();
-
-        $arrayBebidas = VentasProductos::where('IdVenta', $venta->ventaId)
-            ->where('order', $venta->order)
-            ->whereHas('product', function (Builder $query) {
-                $query->where('type', '=', '1');
-            })->get();
-
-        $arrayComidas = VentasProductos::where('IdVenta', $venta->ventaId)
-            ->where('order', $venta->order)
-            ->whereHas('product', function (Builder $query) {
-                $query->where('type', '=', 2)->orWhere('type', '=', 3);
-            })->get();
-
-        if ($printStatus->value == 'true') {
-            try{
-                $this->printProducts($venta, $arrayBebidas, $arrayComidas);
-            } catch (Exception | ErrorException $e) {
-                Log::info('Exception to print: '.$e->getMessage());
-            }
+    /**
+     * "Comandar" en el resumen: imprime cocina/barra y deja la venta activa en la bandeja.
+     */
+    public function printProductsOrder(Request $request, VentaService $ventas, Venta $venta) {
+        try {
+            $ventas->comandar($venta, $request->get('clientId'), $request->get('apply'));
+        } catch (VentaException $e) {
+            return redirect()->route('comandas')->withErrors(['venta' => $e->getMessage()]);
         }
-        $clientId = $request->get('clientId');
-        $apply = $request->get('apply');
-        return redirect()->route('finalizarVenta', ['venta' => $venta, 'clientId' => $clientId, 'apply' => $apply]);
+
+        return redirect()->route('comandas');
     }
 }
