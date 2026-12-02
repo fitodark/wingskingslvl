@@ -21,9 +21,9 @@ class EnvioExpressTest extends TestCase
     {
         // Carga inicial (2026_10_27_000003) + catálogo del negocio (2026_11_23_000002).
         $this->assertSame(130, TarifaEnvio::count());
-        $this->assertSame(23, TarifaEnvio::where('envio_gratuito', false)->whereNotNull('monto_express')->count());
+        $this->assertSame(24, TarifaEnvio::where('envio_gratuito', false)->whereNotNull('monto_express')->count());
         $this->assertSame(23, TarifaEnvio::where('envio_gratuito', true)->whereNotNull('monto_express')->count());
-        $this->assertSame(84, TarifaEnvio::where('envio_gratuito', true)->whereNull('monto_express')->count());
+        $this->assertSame(83, TarifaEnvio::where('envio_gratuito', true)->whereNull('monto_express')->count());
         $this->assertSame('agencia', TarifaEnvio::where('colonia', 'Agencia Municipal Rancho Solano')->value('tipo'));
         $this->assertSame(50.0, TarifaEnvio::where('colonia', 'Acatlima')->first()->monto_express);
         $maestro = TarifaEnvio::where('colonia', 'Del Maestro 1a Sección')->first();

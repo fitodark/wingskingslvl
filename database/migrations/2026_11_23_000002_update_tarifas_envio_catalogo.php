@@ -13,6 +13,7 @@ use Illuminate\Database\Migrations\Migration;
  * - "Heroica Ciudad de Huajuapan de León Centro" se renombra a "Centro" (como viene en el catálogo)
  *   y se actualiza clients.colonia para que esos clientes no tengan que volver a elegir colonia.
  *   ventas.colonia_envio no se toca (es histórico).
+ * - Excepción: El Molino queda solo express $65 (decisión del negocio 2026-12-01), aunque el catálogo lo marque gratuito.
  * - Colonias del catálogo que ya existen: se actualizan cobertura y tarifa; `activo` y `tipo` se respetan.
  *   Colonias nuevas: se agregan activas.
  * - Colonias que estén en la base y no en el catálogo (p. ej. agregadas a mano) no se tocan.
@@ -52,7 +53,7 @@ class UpdateTarifasEnvioCatalogo extends Migration
             ['El Castillo', 'colonia', true, null],
             ['El Girón', 'colonia', true, null],
             ['El Mirador', 'colonia', false, 35.00],
-            ['El Molino', 'colonia', true, null],
+            ['El Molino', 'colonia', false, 65.00], // decisión del negocio 2026-12-01: solo express $65 (el .md decía gratuito)
             ['El Palmar', 'colonia', true, null],
             ['El Rincón', 'colonia', true, null],
             ['El Rosario', 'colonia', false, 40.00],

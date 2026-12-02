@@ -68,7 +68,7 @@ Migraciones de estas ramas (las que ya estén aplicadas se saltan solas):
 | `2026_10_30_000001` | `ventas.telefono_recoge` | |
 | `2026_11_10_000001` | Índice `ventas(estatus, activo)` | Para el refresco de la bandeja. |
 | `2026_11_23_000001` | `configs.express_delivery_time` de `30` a `40-50` | Solo si seguía en 30. Actualizar el agente después (paso 5) para que lea el rango; mientras, el agente sigue diciendo 30 min. |
-| `2026_11_23_000002` | Catálogo de tarifas del negocio (130 colonias: 23 solo express, 23 gratuito y express, 84 solo gratuito) | Sobrescribe cobertura y tarifa de las 130; respeta `activo` y las colonias que no estén en la lista. Renombra "Heroica Ciudad de Huajuapan de León Centro" a "Centro" (también en `clients.colonia`). **Revisar antes** si en prod se cambió alguna tarifa a mano que deba conservarse. |
+| `2026_11_23_000002` | Catálogo de tarifas del negocio (130 colonias: 24 solo express, 23 gratuito y express, 83 solo gratuito; El Molino solo express $65 por decisión del negocio) | Sobrescribe cobertura y tarifa de las 130; respeta `activo` y las colonias que no estén en la lista. Renombra "Heroica Ciudad de Huajuapan de León Centro" a "Centro" (también en `clients.colonia`). **Revisar antes** si en prod se cambió alguna tarifa a mano que deba conservarse. |
 
 - [ ] `php artisan migrate:status` ya no muestra ninguna en "No".
 
