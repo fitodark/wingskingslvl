@@ -68,6 +68,9 @@
         <td class="text-nowrap">@money($venta->montoTotal)<br>
             @discountApply($venta->apply_discount)
             @paymenttype($venta->payment_type)
+            @if (!is_null($venta->paga_con))
+                <br><span class="badge badge-info" title="Monto con el que el cliente dijo por WhatsApp que pagará">Paga con @money($venta->paga_con)</span>
+            @endif
         </td>
         @if ($conAcciones)
         <td>
@@ -94,7 +97,8 @@
                         data-total="{{ $venta->montoTotal }}"
                         data-montototaldescuento="{{ $venta->montoTotalDescuento }}"
                         data-discountpercentage="{{ optional($discountPercentageObject)->value ?? 0 }}"
-                        data-applydiscount="{{ $venta->apply_discount }}">
+                        data-applydiscount="{{ $venta->apply_discount }}"
+                        data-pagacon="{{ $venta->paga_con }}">
                         <i class="fa-solid fa-cash-register"></i><span>Cobrar</span>
                     </button>
                 @endif

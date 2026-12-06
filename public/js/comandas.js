@@ -682,10 +682,24 @@
         $modalCobrar.find('#discountpercentage').val($boton.data('discountpercentage'));
         $modalCobrar.find('#applydiscount').val(aplicaDescuento);
         $modalCobrar.find('#rowdiscount').toggle(aplicaDescuento == 1);
+        // Monto con el que el cliente dijo por WhatsApp que pagará: se propone como "Recibido"
+        // (el encargado lo puede corregir). Si ya no alcanza (se agregaron productos), se avisa.
+        var pagaCon = parseFloat($boton.data('pagacon'));
+        var $avisoPagaCon = $modalCobrar.find('#avisoPagaCon').hide().text('');
+        if (!isNaN(pagaCon) && pagaCon > 0) {
+            if (pagaCon >= totalACobrar()) {
+                $modalCobrar.find('#quantity').val(pagaCon);
+                $avisoPagaCon.text('El cliente dijo por WhatsApp que paga con ' + dinero(pagaCon) + '.');
+            } else {
+                $avisoPagaCon.text('El cliente dijo por WhatsApp que paga con ' + dinero(pagaCon)
+                    + ', pero ya no alcanza para el total. Confirma el monto con el cliente.');
+            }
+            $avisoPagaCon.show();
+        }
         WK.ocultarErrores($modalCobrar.find('.alert-danger'));
         pintarCambio();
     }).on('shown.bs.modal', function () {
-        $modalCobrar.find('#quantity').trigger('focus');
+        $modalCobrar.find('#quantity').trigger('focus').trigger('select');
     });
 
     $modalCobrar.on('input', '#quantity', pintarCambio);

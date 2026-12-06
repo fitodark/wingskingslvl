@@ -79,6 +79,9 @@ trait PrintSales {
                 $printer->text("DESCUENTO: ". $discountPercentage->value ." %\n");
                 $printer->text("CON DESCUENTO: $". round($venta->montoTotalDescuento, 2) ."\n");
             }
+            if (!$options['total']) {
+                $printer->text($this->textoPagaCon($venta));
+            }
             if ($options['total']) {
                 $printer->text("RECIBI: $". round($venta->cantidadRecibida, 2) ."\n");
                 if ($venta->apply_discount == 1) {
@@ -103,6 +106,19 @@ trait PrintSales {
             Log::warning('No se pudo imprimir el ticket: ' . $e->getMessage());
         }
 
+    }
+
+    /**
+     * Ticket que se lleva el repartidor (venta abierta): con cuánto dijo el cliente por WhatsApp
+     * que paga y el cambio que debe llevar. Vacío si no hay monto (ventas del POS, transferencia).
+     */
+    public function textoPagaCon(Venta $venta) {
+        if (is_null($venta->paga_con)) {
+            return '';
+        }
+        $diferencia = round($venta->paga_con - floatval($venta->monto_a_cobrar), 2);
+        return "PAGA CON: $" . round($venta->paga_con, 2) . "\n"
+            . ($diferencia < 0 ? "FALTA: $" . abs($diferencia) : "CAMBIO: $" . $diferencia) . "\n";
     }
 
     public function printProducts(Venta $venta, $arrayBebidas, $arrayComidas) {
@@ -179,9 +195,9 @@ trait PrintSales {
             if ($venta->esParaLlevar() && !empty($venta->telefono_recoge)) {
                 $printer->text("Tel. recoge: " . $venta->telefono_recoge . "\n");
             }
+            // Cocina y barra solo necesitan identificar al cliente: nombre + cel, sin domicilio (QA).
             if (!empty($venta->client)) {
                 $printer->text("Cliente: " . $venta->client->name . ", (" . $venta->client->phone . ")" . "\n");
-                $printer->text("         " . ($venta->direccion_envio ?: $venta->client->address) . "\n");
             }
             // Cocina y barra priorizan los pedidos express (plan-envio-express.md §7.1). Sin montos.
             if ($venta->esEnvioExpress()) {

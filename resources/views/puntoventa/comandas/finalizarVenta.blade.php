@@ -58,6 +58,7 @@
                             <button type="button" class="btn btn-outline-secondary btn-block" id="pagoExacto">Pago exacto</button>
                         </div>
                     </div>
+                    <p class="text-info mb-2" id="avisoPagaCon" style="display:none"></p>
                     <p class="h5 mb-2" id="cambio"></p>
                     <div class="alert alert-danger" style="display:none"></div>
                 </div>

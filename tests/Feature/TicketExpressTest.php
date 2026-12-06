@@ -46,11 +46,11 @@ class TicketExpressTest extends TestCase
             'reference' => 'Zaguán negro', 'colonia' => 'Acatlima', 'active' => 1,
         ]);
         return $this->ventaAbierta($this->usuario('mesero'), array_merge([
-            'type' => Venta::TIPO_DOMICILIO, 'clientId' => $cliente->id,
+            'type' => Venta::TIPO_DOMICILIO, 'client_id' => $cliente->id,
         ], $datos));
     }
 
-    public function test_venta_express_imprime_leyenda_centrada_en_negritas_despues_de_la_direccion()
+    public function test_venta_express_imprime_leyenda_centrada_en_negritas_despues_del_cliente()
     {
         $venta = $this->ventaDomicilio([
             'tipo_envio' => Venta::ENVIO_EXPRESS, 'monto_envio_express' => 45, 'colonia_envio' => 'Acatlima',
@@ -60,8 +60,21 @@ class TicketExpressTest extends TestCase
 
         $leyenda = self::CENTRO . self::NEGRITAS_ON . "SERVICIO EXPRESS\n" . self::NEGRITAS_OFF . self::IZQUIERDA;
         $this->assertStringContainsString($leyenda, $bytes);
-        $this->assertGreaterThan(strpos($bytes, 'Calle 3'), strpos($bytes, 'SERVICIO EXPRESS'));
+        $this->assertGreaterThan(strpos($bytes, '5500000303'), strpos($bytes, 'SERVICIO EXPRESS'));
         $this->assertStringNotContainsString('$', $bytes); // sin monto express
+    }
+
+    public function test_cocina_y_barra_imprimen_nombre_y_cel_sin_domicilio()
+    {
+        $venta = $this->ventaDomicilio(['direccion_envio' => 'Av. Reforma 12, casa azul']);
+
+        $bytes = $this->ticketCocina($venta);
+
+        $this->assertStringContainsString('Cliente: Juan P', $bytes);
+        $this->assertStringContainsString('(5500000303)', $bytes); // la é sale en la página de códigos de la impresora
+        $this->assertStringNotContainsString('Av. Reforma 12', $bytes);
+        $this->assertStringNotContainsString('Calle 3', $bytes);
+        $this->assertStringNotContainsString('Zaguán negro', $bytes);
     }
 
     public function test_venta_gratuita_o_sin_tipo_de_envio_no_imprime_leyenda()

@@ -218,6 +218,22 @@ class Venta extends Model
    }
 
    /**
+    * Monto con el que el cliente dijo que pagará en efectivo, mientras la venta sigue abierta.
+    * Solo lo captura el agente de WhatsApp: lo guarda en cantidadRecibida al registrar el pedido
+    * (el POS crea sus ventas con 0 y escribe ahí lo recibido al cobrar). En transferencia el
+    * agente guarda el total exacto, así que no aplica. null = no hay monto que mostrar.
+    */
+   public function getPagaConAttribute()
+   {
+      if ($this->venta_agente != 1 || !$this->estaAbierta()
+         || $this->payment_type != self::PAGO_EFECTIVO) {
+         return null;
+      }
+      $monto = (float) $this->cantidadRecibida;
+      return $monto > 0 ? $monto : null;
+   }
+
+   /**
     * Texto de ubicación para listas, resumen y tickets.
     */
    public function getUbicacionAttribute()
