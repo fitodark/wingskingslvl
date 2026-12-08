@@ -303,5 +303,13 @@ class ConfigSeeder extends Seeder
           ['value' => '40-50', 'order' => '1']
         );
 
+        // Máximo de productos por pedido del agente de WhatsApp (alitas/boneless por pieza).
+        // Más grande → el cliente lo concreta por teléfono. firstOrCreate: si ya se ajustó el
+        // valor, volver a correr el seeder no lo regresa a 50. Migración 2026_12_06_000001.
+        Config::firstOrCreate(
+          ['key' => 'max_order_items_agent'],
+          ['value' => '50', 'order' => '1']
+        );
+
 }
 }
